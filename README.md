@@ -1,8 +1,108 @@
 # NFe Auto Entry
 
-Automação em Python para ler arquivos XML de NF-e e auxiliar no preenchimento de informações em um sistema web usando Playwright.
+Aplicativo desktop em Python para consultar produtos, cadastrar itens e auxiliar na importação de notas fiscais eletrônicas (NF-e) no GDOOR Web. A leitura dos arquivos XML é feita localmente; o preenchimento do sistema web é automatizado com Playwright.
 
-> Projeto demonstrativo. Não inclua XMLs reais, dados fiscais, credenciais, certificados ou informações de clientes neste repositório.
+> **Aviso:** este projeto é demonstrativo. Utilize a automação somente em sistemas e contas para os quais você tenha autorização. Não publique XMLs reais, credenciais, certificados ou dados de clientes.
+
+## Recursos
+
+- Consulta produtos do GDOOR usando os dados dos XMLs selecionados.
+- Cadastra produtos que ainda não foram encontrados no sistema.
+- Preenche uma nota a partir de um XML e permite selecionar manualmente produtos que não foram localizados.
+- Mantém uma cópia local dos XMLs adicionados à consulta de produtos.
+- Solicita email e senha na tela de login; não os armazena no arquivo `.env`.
+
+## Requisitos
+
+- Windows.
+- Python 3.10 ou superior para executar a partir do código-fonte.
+- Acesso autorizado ao GDOOR Web.
+- Chromium instalado pelo Playwright para executar a aplicação em Python.
+
+## Configuração do ambiente
+
+Abra o PowerShell na pasta do projeto e crie um ambiente virtual:
+
+```powershell
+py -3 -m venv .venv
+```
+
+Instale as dependências e o navegador Chromium:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+```
+
+Opcionalmente, configure as URLs do ambiente autorizado. Copie o arquivo de exemplo:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Edite `.env` se necessário:
+
+| Variável | Descrição |
+| --- | --- |
+| `GDOOR_BASE_URL` | URL base do sistema. |
+| `GDOOR_PRODUCTS_URL` | URL da tela de cadastro/lista de produtos. |
+
+O email e a senha são informados diretamente na interface. Não os coloque no `.env`.
+
+## Executar
+
+Com o ambiente configurado, inicie o aplicativo:
+
+```powershell
+.\.venv\Scripts\python.exe .\main.py
+```
+
+Na aplicação, você pode:
+
+- **Consultar produtos:** selecionar XMLs e verificar quais produtos foram encontrados no GDOOR.
+- **Cadastrar produtos:** selecionar um XML; o aplicativo procura cada item pela descrição e, se necessário, pelo código. Se não conseguir consultar os produtos existentes, interrompe o cadastro para evitar duplicidades.
+- **Importar nota:** informar o identificador da nota e selecionar o XML. Produtos não localizados podem ser escolhidos manualmente. Confira os dados no sistema antes de salvar.
+
+## Arquivos XML e dados locais
+
+Na consulta de produtos, os XMLs selecionados são validados e copiados para `notasXMLs/`; os originais permanecem onde estavam. Cópias idênticas não são duplicadas, e arquivos diferentes com o mesmo nome recebem um sufixo. O cadastro de produtos e a importação de notas também permitem selecionar um XML diretamente.
+
+A pasta `notasXMLs/`, arquivos `.env` e outros dados locais não devem ser enviados ao repositório. Para demonstrações e testes, use somente arquivos fictícios ou dados devidamente anonimizados.
+
+## Gerar o executável (Windows)
+
+O projeto inclui `NFeAutoEntry.spec`, configuração do PyInstaller que empacota a aplicação, as dependências e o Chromium em um único executável. Com o ambiente virtual criado e as dependências do projeto instaladas, execute na raiz do repositório:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install pyinstaller
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean .\NFeAutoEntry.spec
+```
+
+O resultado será `dist\NFeAutoEntry.exe`. Como o Chromium está incluído, o arquivo pode ser grande. Quem receber o executável não precisa instalar Python nem baixar o navegador separadamente; o login continua sendo feito pela interface do aplicativo.
+
+Antes de distribuir, teste o executável e confirme que ele não contém XMLs, credenciais ou outros dados locais. Não adicione o binário gerado ao código-fonte; para distribuir uma versão, anexe `dist\NFeAutoEntry.exe` a uma GitHub Release.
+
+## Testes
+
+Execute os testes automatizados com:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+## Estrutura do projeto
+
+| Caminho | Descrição |
+| --- | --- |
+| `main.py` | Inicialização da aplicação. |
+| `src/gui/` | Interface desktop. |
+| `src/nfe/` | Leitura e armazenamento local dos XMLs. |
+| `src/browser/` | Automação do navegador com Playwright. |
+| `tests/` | Testes automatizados. |
+| `NFeAutoEntry.spec` | Configuração do PyInstaller. |
+| `notasXMLs/` | Cópias locais de XMLs usados na consulta. |
+| `dist/` e `build/` | Artefatos gerados ao empacotar o aplicativo. |
 
 ## Tecnologias
 
@@ -11,91 +111,4 @@ Automação em Python para ler arquivos XML de NF-e e auxiliar no preenchimento 
 - Playwright
 - xmltodict
 - python-dotenv
-
-## Requisitos
-
-- Python 3.10+
-- Navegador Chromium instalado pelo Playwright
-- Acesso autorizado ao sistema de destino
-
-## Configuração
-
-1. Crie e ative um ambiente virtual.
-2. Instale as dependências:
-
-```bash
-pip install -r requirements.txt
-playwright install chromium
-```
-
-3. Opcionalmente, copie `.env.example` para `.env` e ajuste as URLs do seu ambiente autorizado:
-
-| Variável | Descrição |
-|---|---|
-| `GDOOR_BASE_URL` | Origem do sistema, por exemplo `https://app.gdoorweb.com.br` |
-| `GDOOR_PRODUCTS_URL` | Endereço da tela de cadastro de produtos |
-
-O usuário informa email e senha na tela de login ao abrir o aplicativo. Essas credenciais não são lidas nem armazenadas no `.env`.
-
-## Arquivos XML
-
-Na tela de consulta de produtos, selecione um XML de NF-e para validá-lo e copiá-lo para `notasXMLs/`; o original permanece no local escolhido. Uma cópia idêntica não é duplicada e arquivos diferentes com o mesmo nome recebem um sufixo. Essa pasta é ignorada pelo Git para evitar a publicação de documentos fiscais. O cadastro de produtos e a importação de nota permitem selecionar um XML diretamente.
-
-Use somente arquivos fictícios ou dados devidamente anonimizados em demonstrações.
-
-## Estrutura
-
-- `main.py`: ponto de entrada e menu da aplicação.
-- `src/nfe/`: leitura, interpretação e armazenamento local dos XMLs.
-- `src/browser/`: autenticação e automação com Playwright.
-- `tests/`: testes automatizados do parser e da lógica de importação.
-- `notasXMLs/`: arquivos XML locais; não são enviados ao repositório.
-- `dist/` e `build/`: artefatos gerados pelo empacotamento.
-- `NFeAutoEntry.spec`: configuração usada pelo PyInstaller para gerar o executável.
-
-## Execução
-
-```bash
-python main.py
-```
-
-Depois de abrir o Gdoor:
-
-- **Consultar produtos no sistema**: consulta os produtos dos XMLs adicionados a `notasXMLs/` e mostra quais foram encontrados, o progresso e quantos não foram encontrados.
-- **Cadastrar produtos**: selecione um XML. Antes de cadastrar, a aplicação procura cada produto pela descrição e, se necessário, pelo código. Só envia ao cadastro os produtos não encontrados. Se não conseguir consultar a lista do GDOOR, interrompe o processo para evitar cadastros duplicados.
-- **Importar nota**: informe o identificador da nota e selecione o XML desejado. A aplicação preenche os itens procurando o produto pela descrição; se não encontrar, solicita a seleção manual. Revise os dados e salve a nota no GDOOR.
-
-## Executável independente (Windows)
-
-O arquivo `NFeAutoEntry.spec` gera um único `.exe` contendo a aplicação, as dependências Python e o Chromium do Playwright. Execute os comandos abaixo na pasta raiz do projeto:
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install pyinstaller
-.\.venv\Scripts\python.exe -m playwright install chromium
-.\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean .\NFeAutoEntry.spec
-```
-
-O resultado será `dist\NFeAutoEntry.exe`. A pessoa que usar o programa precisa baixar somente esse executável; email e senha são informados na tela de login. Como o navegador vai dentro do arquivo, o `.exe` será grande.
-
-### Publicação do executável
-
-Mantenha os comandos de compilação e o arquivo `.spec` no repositório para que o processo continue reproduzível, mas não adicione o `.exe` gerado ao código-fonte. Para distribuir uma versão, gere e teste o executável e anexe `dist\NFeAutoEntry.exe` como asset de uma **GitHub Release**. Antes de publicar, confirme que o pacote não contém XMLs, credenciais ou outros dados locais.
-
-## Testes
-
-Execute os testes automatizados com:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-## Segurança
-
-- Email e senha são informados na tela de login e não são armazenados no arquivo `.env`.
-- Arquivos `.env`, XMLs fiscais e certificados são ignorados pelo Git.
-- Nunca reutilize senhas de produção em projetos de demonstração.
-- A automação deve ser utilizada somente em sistemas e contas para os quais você tenha autorização.
-
-## Aviso
-
-Este projeto é fornecido para fins de estudo e demonstração. Ajustes nos seletores e no fluxo podem ser necessários conforme a versão do sistema utilizado.
+- PyInstaller
