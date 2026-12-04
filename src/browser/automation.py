@@ -85,6 +85,20 @@ def fazer_login(page, email, password):
     verificar_redirecionamento_atualizacao(page)
 
 
+def abrir_navegador_maximizado(playwright):
+    browser = playwright.chromium.launch(
+        headless=False,
+        args=["--start-maximized"],
+    )
+    try:
+        contexto = browser.new_context(no_viewport=True)
+        page = contexto.new_page()
+    except Exception:
+        browser.close()
+        raise
+    return browser, page
+
+
 class GDoorSession:
     def __init__(self, email, password):
         self.email = email
@@ -124,8 +138,9 @@ class GDoorSession:
                     return
                 configuracao = carregar_configuracao()
                 self.playwright = sync_playwright().start()
-                self.browser = self.playwright.chromium.launch(headless=False)
-                self.page = self.browser.new_page()
+                self.browser, self.page = abrir_navegador_maximizado(
+                    self.playwright
+                )
                 self.page.goto(
                     configuracao["products_url"],
                     wait_until="domcontentloaded",
@@ -351,8 +366,7 @@ def lancar_no_sistema(
 
     with sync_playwright() as playwright:
         exigir_credenciais(email, password)
-        browser = playwright.chromium.launch(headless=False)
-        nova_pagina = browser.new_page()
+        browser, nova_pagina = abrir_navegador_maximizado(playwright)
         nova_pagina.goto(
             f"{configuracao['base_url']}/movimentos/nf-e/saidas/"
             f"{id_nota}/editar",
@@ -532,150 +546,6 @@ def texto_da_linha_corresponde(termo_normalizado, texto_normalizado):
     return correspondentes / len(palavras_termo) >= 0.8
 
 
-def produto_tem_indicio_de_existencia(page):
-    textos_de_existencia = (
-        "duplicar este produto",
-        "editar este produto",
-        "editar cadastro",
-        "abrir produto",
-    )
-
-    itens_produto = page.locator("mat-list-item")
-    for indice in range(itens_produto.count()):
-        item = itens_produto.nth(indice)
-        if not item.is_visible():
-            continue
-
-        atributos = " ".join(
-            normalizar_texto(valor)
-            for valor in (
-                item.get_attribute("mattooltip") or "",
-                item.inner_text(),
-                item.locator("[mattooltip]").evaluate_all(
-                    "(elementos) => elementos.map((elemento) => "
-                    "elemento.getAttribute('mattooltip') || '').join(' ')"
-                ),
-                item.locator("a[href]").evaluate_all(
-                    "(elementos) => elementos.map((elemento) => "
-                    "elemento.getAttribute('href') || '').join(' ')"
-                ),
-            )
-        )
-        if (
-            "duplicar este produto" in atributos
-            or "editar cadastro" in atributos
-            or "?dup=" in atributos
-        ):
-            return True
-
-    for seletor in (
-        "[role='tooltip']",
-        "[mattooltip]",
-        "[mattooltipclass]",
-        "[aria-label]",
-    ):
-        elementos = page.locator(seletor)
-        for indice in range(elementos.count()):
-            elemento = elementos.nth(indice)
-            if not elemento.is_visible():
-                continue
-            texto = normalizar_texto(elemento.inner_text())
-            if not texto:
-                texto = normalizar_texto(
-                    elemento.get_attribute("mattooltip")
-                    or elemento.get_attribute("aria-label")
-                    or ""
-                )
-            if any(
-                sinal in texto
-                for sinal in textos_de_existencia
-            ):
-                return True
-
-    return False
-
-
-def menu_de_produto_existente(page):
-    menu = page.locator(
-        "[role='menu'].mat-menu-panel"
-        ":visible, [role='menu']:visible"
-    )
-    if not menu.count():
-        return False
-
-    textos = normalizar_texto(menu.inner_text())
-    return (
-        "ver detalhes" in textos
-        and ("apagar" in textos or "duplicar" in textos)
-    )
-
-
-def item_produto_existe(item):
-    if not item.is_visible():
-        return False
-
-    try:
-        texto_item = normalizar_texto(item.inner_text())
-        atributos = " ".join(
-            normalizar_texto(valor)
-            for valor in (
-                item.locator("[mattooltip]").evaluate_all(
-                    "(elementos) => elementos.map((elemento) => "
-                    "elemento.getAttribute('mattooltip') || '').join(' ')"
-                ),
-                item.locator("a[href]").evaluate_all(
-                    "(elementos) => elementos.map((elemento) => "
-                    "elemento.getAttribute('href') || '').join(' ')"
-                ),
-            )
-        )
-    except Exception:
-        return False
-
-    return (
-        "duplicar este produto" in atributos
-        or "editar cadastro" in atributos
-        or "?dup=" in atributos
-    )
-
-
-def confirmar_produto_por_clique(page, linha):
-    try:
-        linha.hover(timeout=1000)
-    except Exception:
-        return False
-
-    gatilhos = linha.locator(
-        "button[aria-haspopup='true'], "
-        "button.mat-menu-trigger, "
-        "[mat-menu-trigger-for]"
-    )
-    if not gatilhos.count():
-        gatilhos = linha.locator("button, [role='button']")
-
-    for indice in range(gatilhos.count()):
-        gatilho = gatilhos.nth(indice)
-        if not gatilho.is_visible():
-            continue
-        try:
-            gatilho.click(timeout=1500)
-            menu = page.locator(
-                "[role='menu'].mat-menu-panel:visible, "
-                "[role='menu']:visible"
-            )
-            menu.wait_for(state="visible", timeout=1000)
-            if menu_de_produto_existente(page):
-                page.keyboard.press("Escape")
-                return True
-            page.keyboard.press("Escape")
-        except PlaywrightTimeout:
-            continue
-        except Exception:
-            continue
-
-    return False
-
-
 def encontrar_campo_busca(page):
     seletores = [
         'input[data-placeholder="Pesquisar"]',
@@ -718,7 +588,12 @@ def encontrar_campo_busca(page):
     return None
 
 
-def consultar_produto_na_lista(page, termo, timeout_segundos=8):
+def consultar_produto_na_lista(
+    page,
+    termo,
+    timeout_segundos=8,
+    stop_event=None,
+):
     if not termo:
         print("[CONSULTA] Termo vazio.")
         return False
@@ -736,39 +611,71 @@ def consultar_produto_na_lista(page, termo, timeout_segundos=8):
         print(f"[CONSULTA] Termo invalido apos normalizacao: {termo!r}")
         return False
 
+    prazo = time.monotonic() + max(timeout_segundos, 0)
+
+    def interrompida():
+        return (
+            (stop_event is not None and stop_event.is_set())
+            or time.monotonic() >= prazo
+        )
+
+    def timeout_restante_ms():
+        return max(1, int((prazo - time.monotonic()) * 1000))
+
     print(
         f"[CONSULTA] Iniciando termo={termo!r} "
         f"normalizado={termo_normalizado!r}"
     )
 
-    campo_busca.click()
-    campo_busca.press("Control+A")
-    campo_busca.fill(str(termo))
-    campo_busca.dispatch_event("input")
-    campo_busca.dispatch_event("change")
-    
+    if interrompida():
+        return False
+    campo_busca.click(timeout=timeout_restante_ms())
+    if interrompida():
+        return False
+    campo_busca.press("Control+A", timeout=timeout_restante_ms())
+    if interrompida():
+        return False
+    campo_busca.fill(str(termo), timeout=timeout_restante_ms())
+    if interrompida():
+        return False
+    campo_busca.dispatch_event(
+        "input",
+        timeout=timeout_restante_ms(),
+    )
+    if interrompida():
+        return False
+    campo_busca.dispatch_event(
+        "change",
+        timeout=timeout_restante_ms(),
+    )
+    if interrompida():
+        return False
+
     botao_pesquisa = None
     for nome in ("Pesquisar", "Buscar", "Filtrar"):
-        try:
-            candidato = page.get_by_role(
-                "button",
-                name=nome,
-                exact=False,
-            )
-            if candidato.count() and candidato.first.is_visible():
-                botao_pesquisa = candidato.first
-                break
-        except Exception:
-            continue
-    
-    if botao_pesquisa is not None:
-        botao_pesquisa.click()
-    else:
-        campo_busca.press("Enter")
-        campo_busca.blur()
+        if interrompida():
+            return False
+        candidato = page.get_by_role(
+            "button",
+            name=nome,
+            exact=False,
+        )
+        if candidato.count() and candidato.first.is_visible():
+            botao_pesquisa = candidato.first
+            break
 
-    prazo = time.monotonic() + timeout_segundos
+    if botao_pesquisa is not None:
+        botao_pesquisa.click(timeout=timeout_restante_ms())
+    else:
+        campo_busca.press(
+            "Enter",
+            timeout=timeout_restante_ms(),
+        )
+        campo_busca.blur(timeout=timeout_restante_ms())
+
     while time.monotonic() < prazo:
+        if interrompida():
+            return False
 
         for seletor in (
             "mat-list-item",
@@ -776,24 +683,29 @@ def consultar_produto_na_lista(page, termo, timeout_segundos=8):
             "mat-row",
             "[role='row']",
         ):
-            linhas = page.locator(f"{seletor}:visible")
-            for indice in range(linhas.count()):
-                linha = linhas.nth(indice)
-                texto = normalizar_texto(linha.inner_text())
-                if (
-                    seletor == "mat-list-item"
-                    and texto_da_linha_corresponde(
-                        termo_normalizado,
-                        texto,
-                    )
-                    and item_produto_existe(linha)
-                ):
-                    return True
+            if interrompida():
+                return False
+            textos = page.locator(
+                f"{seletor}:visible"
+            ).evaluate_all(
+                "(elementos) => elementos.map("
+                "(elemento) => elemento.innerText || ''"
+                ")"
+            )
+            if any(
+                texto_da_linha_corresponde(
+                    termo_normalizado,
+                    normalizar_texto(texto),
+                )
+                for texto in textos
+            ):
+                return True
 
-                if texto_da_linha_corresponde(termo_normalizado, texto):
-                    return confirmar_produto_por_clique(page, linha)
-
-        page.wait_for_timeout(100)
+        tempo_espera_ms = min(
+            100,
+            max(1, int((prazo - time.monotonic()) * 1000)),
+        )
+        page.wait_for_timeout(tempo_espera_ms)
 
     print(f"[CONSULTA] Nenhuma linha correspondente para {termo!r}.")
     return False
@@ -850,7 +762,10 @@ def consultar_produtos_no_sistema(
             encontrado = consultar_produto_na_lista(
                 pagina,
                 produto["nome"],
+                stop_event=stop_event,
             )
+            if stop_event and stop_event.is_set():
+                break
             criterio = f"Nome: {produto['nome']}"
 
             if not encontrado:
@@ -858,7 +773,10 @@ def consultar_produtos_no_sistema(
                     pagina,
                     produto["codigo"],
                     timeout_segundos=2,
+                    stop_event=stop_event,
                 )
+                if stop_event and stop_event.is_set():
+                    break
                 criterio = f"Código: {produto['codigo']}"
 
             if not encontrado:
@@ -886,9 +804,8 @@ def consultar_produtos_no_sistema(
     else:
         exigir_credenciais(email, password)
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=False)
+            browser, nova_pagina = abrir_navegador_maximizado(playwright)
             try:
-                nova_pagina = browser.new_page()
                 nova_pagina.goto(
                     configuracao["products_url"],
                     wait_until="domcontentloaded",
@@ -1229,8 +1146,7 @@ def importar_produtos_no_sistema(
 
     exigir_credenciais(email, password)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=False)
-        page = browser.new_page()
+        browser, page = abrir_navegador_maximizado(playwright)
         page.goto(
             configuracao["products_url"],
             wait_until="domcontentloaded",

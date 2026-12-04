@@ -1,7 +1,10 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from src.browser.automation import GDoorSession
+from src.browser.automation import (
+    GDoorSession,
+    abrir_navegador_maximizado,
+)
 
 
 class GDoorSessionTests(unittest.TestCase):
@@ -9,7 +12,7 @@ class GDoorSessionTests(unittest.TestCase):
         self.browser = Mock()
         self.page = Mock()
         self.page.url = "https://gdoor.example/products"
-        self.browser.new_page.return_value = self.page
+        self.browser.new_context.return_value.new_page.return_value = self.page
         self.playwright = Mock()
         self.playwright.chromium.launch.return_value = self.browser
         self.playwright_context = Mock()
@@ -17,6 +20,25 @@ class GDoorSessionTests(unittest.TestCase):
         self.configuracao = {
             "products_url": "https://gdoor.example/products",
         }
+
+    def test_opens_browser_maximized_without_fixed_viewport(self):
+        context = Mock()
+        page = Mock()
+        browser = Mock()
+        browser.new_context.return_value = context
+        context.new_page.return_value = page
+        playwright = Mock()
+        playwright.chromium.launch.return_value = browser
+
+        opened_browser, opened_page = abrir_navegador_maximizado(playwright)
+
+        self.assertIs(opened_browser, browser)
+        self.assertIs(opened_page, page)
+        playwright.chromium.launch.assert_called_once_with(
+            headless=False,
+            args=["--start-maximized"],
+        )
+        browser.new_context.assert_called_once_with(no_viewport=True)
 
     def test_closes_browser_and_playwright_after_login_failure(self):
         with (

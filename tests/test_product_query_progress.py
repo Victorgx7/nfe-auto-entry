@@ -47,9 +47,14 @@ class ProductQueryProgressTests(unittest.TestCase):
         self.assertEqual(
             consulta.call_args_list,
             [
-                call(page, "Produto existente"),
-                call(page, "Produto ausente"),
-                call(page, "200", timeout_segundos=2),
+                call(page, "Produto existente", stop_event=None),
+                call(page, "Produto ausente", stop_event=None),
+                call(
+                    page,
+                    "200",
+                    timeout_segundos=2,
+                    stop_event=None,
+                ),
             ],
         )
 
