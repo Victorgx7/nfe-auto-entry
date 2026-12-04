@@ -38,11 +38,15 @@ class NFeAutoEntry:
         self.sessao_gdoor = None
         self.consulta_cancelada = threading.Event()
         self.importacao_cancelada = threading.Event()
+        self.importacao_nota_cancelada = threading.Event()
         self.evento_continuar_cadastro = None
+        self._encerrando = False
+        self.thread_abertura_gdoor = None
 
         self.root.title("NFe Auto Entry")
         self.root.geometry("900x600")
         self.root.minsize(750, 500)
+        self.root.protocol("WM_DELETE_WINDOW", self.fechar_aplicacao)
 
         # Configurações visuais
         ctk.set_appearance_mode("dark")
@@ -121,11 +125,12 @@ class NFeAutoEntry:
         )
         self.mensagem_login.configure(text="")
 
-        threading.Thread(
+        self.thread_abertura_gdoor = threading.Thread(
             target=self.executar_abertura_gdoor,
             args=(email, senha),
-            daemon=True
-        ).start()
+            daemon=True,
+        )
+        self.thread_abertura_gdoor.start()
 
     def executar_abertura_gdoor(self, email, senha):
         try:
@@ -133,14 +138,54 @@ class NFeAutoEntry:
                 email,
                 senha
             )
+            if self._encerrando:
+                self.sessao_gdoor.fechar()
+                return
             self.sessao_gdoor.abrir()
-            self.root.after(0, self.criar_interface)
+            if not self._encerrando:
+                self.root.after(0, self.criar_interface)
         except Exception as exc:
+            if self._encerrando:
+                return
             mensagem_erro = str(exc)
             self.root.after(
                 0,
                 lambda: self.mostrar_erro_login(mensagem_erro)
             )
+
+    def fechar_aplicacao(self):
+        if self._encerrando:
+            return
+
+        self._encerrando = True
+        self.consulta_cancelada.set()
+        self.importacao_cancelada.set()
+        self.importacao_nota_cancelada.set()
+        for nome_evento in (
+            "evento_continuar_cadastro",
+            "evento_continuar_importacao",
+        ):
+            evento = getattr(self, nome_evento, None)
+            if evento is not None:
+                evento.set()
+
+        if self.sessao_gdoor:
+            self.sessao_gdoor.fechar()
+        self._aguardar_fechamento()
+
+    def _aguardar_fechamento(self):
+        thread_abertura_ativa = (
+            self.thread_abertura_gdoor is not None
+            and self.thread_abertura_gdoor.is_alive()
+        )
+        sessao_ativa = (
+            self.sessao_gdoor is not None
+            and self.sessao_gdoor.ativa
+        )
+        if thread_abertura_ativa or sessao_ativa:
+            self.root.after(100, self._aguardar_fechamento)
+            return
+        self.root.destroy()
 
     def mostrar_erro_login(self, mensagem):
         self.mensagem_login.configure(
@@ -1159,6 +1204,7 @@ class NFeAutoEntry:
             return
 
         importar_ibscbs = bool(self.checkbox_ibscbs.get())
+        self.importacao_nota_cancelada.clear()
         self.status_importacao.configure(text="Importando nota...")
         self.btn_selecionar_xml_nota.configure(state="disabled")
         self.btn_iniciar.configure(
@@ -1229,16 +1275,18 @@ class NFeAutoEntry:
                 dados_nota,
                 id_nota=id_nota,
                 aguardar_selecao_manual=self.aguardar_selecao_manual,
+                stop_event=self.importacao_nota_cancelada,
                 importar_ibscbs=importar_ibscbs,
             )
             mensagem = "Importação concluída. Confira os dados no Gdoor."
         except Exception as exc:
             mensagem = f"Erro na importação: {exc}"
         finally:
-            self.root.after(
-                0,
-                lambda: self.finalizar_importacao(mensagem)
-            )
+            if not self._encerrando:
+                self.root.after(
+                    0,
+                    lambda: self.finalizar_importacao(mensagem)
+                )
 
     def finalizar_importacao(self, mensagem):
         self.status_importacao.configure(

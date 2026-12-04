@@ -3,7 +3,7 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from src.browser.automation import (
     codigo_origem_corresponde_opcao,
@@ -11,6 +11,7 @@ from src.browser.automation import (
     formatar_custo_xml,
     importar_produtos_no_sistema,
     normalizar_codigo_ncm,
+    produto_ja_cadastrado,
     preencher_campos_iniciais_produto,
     unidade_padrao_corresponde_opcao,
 )
@@ -64,6 +65,61 @@ class ProductImportFieldTests(unittest.TestCase):
             Decimal("1234.50"),
         )
         self.assertIsNone(decimalizar_valor_campo(""))
+
+    def test_checks_description_then_code_for_existing_product(self):
+        produto = {"codigo": "100", "nome": "Produto teste"}
+        campo_busca = Mock()
+        page = object()
+
+        with (
+            patch(
+                "src.browser.automation.encontrar_campo_busca",
+                return_value=campo_busca,
+            ),
+            patch(
+                "src.browser.automation.consultar_produto_na_lista",
+                side_effect=[False, True],
+            ) as consultar,
+        ):
+            encontrado = produto_ja_cadastrado(page, produto)
+
+        self.assertTrue(encontrado)
+        self.assertEqual(
+            consultar.call_args_list,
+            [
+                call(
+                    page,
+                    "Produto teste",
+                    timeout_segundos=8,
+                ),
+                call(
+                    page,
+                    "100",
+                    timeout_segundos=2,
+                ),
+            ],
+        )
+
+    def test_does_not_register_when_product_search_is_unavailable(self):
+        with (
+            patch(
+                "src.browser.automation.encontrar_campo_busca",
+                return_value=None,
+            ),
+            patch(
+                "src.browser.automation.consultar_produto_na_lista",
+            ) as consultar,
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "Nenhum produto foi enviado para cadastro",
+            ):
+                produto_ja_cadastrado(
+                    object(),
+                    {"codigo": "100", "nome": "Produto teste"},
+                )
+
+        consultar.assert_not_called()
 
     def test_saves_after_manual_correction_continues(self):
         page = Mock()
@@ -155,7 +211,8 @@ class ProductImportFieldTests(unittest.TestCase):
 
     def test_reports_product_registration_progress(self):
         products = [
-            {"codigo": "100", "nome": "Produto teste"},
+            {"codigo": "100", "nome": "Produto existente"},
+            {"codigo": "200", "nome": "Produto novo"},
         ]
         progress = []
 
@@ -168,6 +225,11 @@ class ProductImportFieldTests(unittest.TestCase):
                 "src.browser.automation.ler_produtos_xml",
                 return_value=products,
             ),
+            patch("src.browser.automation.abrir_consulta_produtos"),
+            patch(
+                "src.browser.automation.produto_ja_cadastrado",
+                side_effect=[True, False],
+            ),
             patch("src.browser.automation.preencher_campos_iniciais_produto"),
         ):
             result = importar_produtos_no_sistema(
@@ -176,15 +238,52 @@ class ProductImportFieldTests(unittest.TestCase):
                 progress_callback=lambda *evento: progress.append(evento),
             )
 
-        self.assertEqual(result, products)
+        self.assertEqual(result, products[1:])
         self.assertEqual(
             progress,
             [
+                (0, 2, None, "consultando"),
+                (1, 2, products[0], "existente"),
+                (2, 2, products[1], "ausente"),
                 (0, 1, None, "preparando"),
-                (1, 1, products[0], "processando"),
-                (1, 1, products[0], "enviado"),
+                (1, 1, products[1], "processando"),
+                (1, 1, products[1], "enviado"),
             ],
         )
+
+    def test_does_not_register_products_that_already_exist(self):
+        products = [
+            {"codigo": "100", "nome": "Produto existente"},
+        ]
+        progress = []
+
+        with (
+            patch(
+                "src.browser.automation.carregar_configuracao",
+                return_value={},
+            ),
+            patch(
+                "src.browser.automation.ler_produtos_xml",
+                return_value=products,
+            ),
+            patch("src.browser.automation.abrir_consulta_produtos"),
+            patch(
+                "src.browser.automation.produto_ja_cadastrado",
+                return_value=True,
+            ),
+            patch(
+                "src.browser.automation.preencher_campos_iniciais_produto",
+            ) as preencher,
+        ):
+            result = importar_produtos_no_sistema(
+                Path("nota.xml"),
+                page=object(),
+                progress_callback=lambda *evento: progress.append(evento),
+            )
+
+        self.assertEqual(result, [])
+        preencher.assert_not_called()
+        self.assertEqual(progress[-1], (0, 0, None, "preparando"))
 
     def test_reports_product_registration_failure(self):
         product = {"codigo": "100", "nome": "Produto teste"}
@@ -198,6 +297,11 @@ class ProductImportFieldTests(unittest.TestCase):
             patch(
                 "src.browser.automation.ler_produtos_xml",
                 return_value=[product],
+            ),
+            patch("src.browser.automation.abrir_consulta_produtos"),
+            patch(
+                "src.browser.automation.produto_ja_cadastrado",
+                return_value=False,
             ),
             patch(
                 "src.browser.automation.preencher_campos_iniciais_produto",
@@ -234,6 +338,11 @@ class ProductImportFieldTests(unittest.TestCase):
             patch(
                 "src.browser.automation.ler_produtos_xml",
                 return_value=products,
+            ),
+            patch("src.browser.automation.abrir_consulta_produtos"),
+            patch(
+                "src.browser.automation.produto_ja_cadastrado",
+                return_value=False,
             ),
             patch(
                 "src.browser.automation.preencher_campos_iniciais_produto",

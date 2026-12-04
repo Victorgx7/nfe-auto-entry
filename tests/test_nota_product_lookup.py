@@ -1,67 +1,76 @@
 import unittest
-from unittest.mock import Mock, call
+from unittest.mock import Mock
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeout
 
-from src.browser.automation import buscar_produto_por_codigo_ou_gtin
+from src.browser.automation import buscar_produto_por_descricao
 
 
 class NotaProductLookupTests(unittest.TestCase):
-    def test_searches_by_gtin_and_confirms_with_enter(self):
-        campo = Mock()
-        page = Mock()
-        page.locator.return_value = campo
-        produto = {"codigo": "100", "ean": "7891234567890"}
+    def setUp(self):
+        self.campo_produto = Mock()
+        self.opcao_produto = Mock()
+        self.page = Mock()
+        self.page.get_by_role.side_effect = [
+            self.campo_produto,
+            Mock(filter=Mock(return_value=Mock(first=self.opcao_produto))),
+        ]
+        self.produto = {
+            "codigo": "100",
+            "ean": "7891234567890",
+            "nome": "Produto de exemplo",
+        }
 
-        encontrado = buscar_produto_por_codigo_ou_gtin(page, produto)
+    def test_searches_and_selects_product_by_description(self):
+        encontrado = buscar_produto_por_descricao(
+            self.page,
+            self.produto,
+        )
 
         self.assertTrue(encontrado)
-        page.locator.assert_called_once_with(
-            'input[data-placeholder="Código/GTIN"]'
+        self.campo_produto.fill.assert_called_once_with(
+            "Produto de exemplo"
         )
-        campo.wait_for.assert_called_once_with(
+        self.page.get_by_role.assert_any_call(
+            "combobox",
+            name="Produto",
+        )
+        self.page.get_by_role.assert_any_call("option")
+        self.opcao_produto.wait_for.assert_called_once_with(
             state="visible",
-            timeout=2000,
+            timeout=5000,
         )
-        campo.fill.assert_called_once_with("7891234567890")
-        campo.press.assert_called_once_with("Enter")
+        self.opcao_produto.click.assert_called_once_with()
+        self.page.locator.assert_not_called()
 
-    def test_searches_by_product_code_when_gtin_is_missing(self):
-        campo = Mock()
-        page = Mock()
-        page.locator.return_value = campo
-
-        self.assertTrue(
-            buscar_produto_por_codigo_ou_gtin(
-                page,
-                {"codigo": "100", "ean": "SEM GTIN"},
-            )
+    def test_requests_manual_selection_when_description_is_not_found(self):
+        self.opcao_produto.wait_for.side_effect = PlaywrightTimeout(
+            "not found"
         )
-        campo.fill.assert_called_once_with("100")
-        campo.press.assert_called_once_with("Enter")
+        selecionar_manualmente = Mock()
 
-    def test_does_not_search_when_code_and_gtin_are_missing(self):
-        page = Mock()
-
-        self.assertFalse(
-            buscar_produto_por_codigo_ou_gtin(page, {"ean": "SEM GTIN"})
+        encontrado = buscar_produto_por_descricao(
+            self.page,
+            self.produto,
+            aguardar_selecao_manual=selecionar_manualmente,
         )
-        page.locator.assert_not_called()
 
-    def test_falls_back_when_gtin_field_is_not_visible(self):
-        campo = Mock()
-        campo.wait_for.side_effect = PlaywrightTimeout("not visible")
-        page = Mock()
-        page.locator.return_value = campo
-
-        self.assertFalse(
-            buscar_produto_por_codigo_ou_gtin(
-                page,
-                {"ean": "7891234567890"},
-            )
+        self.assertFalse(encontrado)
+        selecionar_manualmente.assert_called_once_with(self.produto)
+        self.campo_produto.fill.assert_called_once_with(
+            "Produto de exemplo"
         )
-        campo.fill.assert_not_called()
-        campo.press.assert_not_called()
+
+    def test_raises_when_description_is_not_found_without_manual_handler(self):
+        self.opcao_produto.wait_for.side_effect = PlaywrightTimeout(
+            "not found"
+        )
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Produto nao encontrado automaticamente",
+        ):
+            buscar_produto_por_descricao(self.page, self.produto)
 
 
 if __name__ == "__main__":

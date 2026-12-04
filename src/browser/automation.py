@@ -6,8 +6,8 @@ import re
 import unicodedata
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
-from queue import Queue
-from threading import Event, Thread
+from queue import Empty, Queue
+from threading import Event, Lock, Thread
 from urllib.parse import urlsplit, urlunsplit
 
 from dotenv import load_dotenv
@@ -94,77 +94,119 @@ class GDoorSession:
         self.page = None
         self._solicitacoes = Queue()
         self._pronto = Event()
+        self._fechando = Event()
+        self._fechar_lock = Lock()
         self._erro = None
         self._thread = None
 
     def abrir(self):
-        self._thread = Thread(
-            target=self._executar_sessao,
-            daemon=True
-        )
-        self._thread.start()
+        with self._fechar_lock:
+            if self._fechando.is_set():
+                raise RuntimeError("A sessão do Gdoor já foi encerrada.")
+            self._thread = Thread(
+                target=self._executar_sessao,
+                daemon=False,
+            )
+            self._thread.start()
         if not self._pronto.wait(timeout=30):
+            self.fechar()
             raise RuntimeError("Tempo excedido ao abrir o Gdoor.")
         if self._erro:
             raise RuntimeError(self._erro)
+        if self._fechando.is_set():
+            raise RuntimeError("A sessão do Gdoor foi encerrada.")
         return self.page
 
     def _executar_sessao(self):
         try:
-            configuracao = carregar_configuracao()
-            self.playwright = sync_playwright().start()
-            self.browser = self.playwright.chromium.launch(headless=False)
-            self.page = self.browser.new_page()
-            self.page.goto(
-                configuracao["products_url"],
-                wait_until="domcontentloaded",
-            )
-            verificar_redirecionamento_atualizacao(self.page)
-            fazer_login(
-                self.page,
-                self.email,
-                self.password,
-            )
-        except Exception as exc:
-            self._erro = str(exc)
-            self._pronto.set()
-            return
-
-        self._pronto.set()
-
-        while True:
-            funcao, argumentos, palavras_chave, resposta = (
-                self._solicitacoes.get()
-            )
-            if funcao is None:
-                break
             try:
-                palavras_chave["page"] = self.page
-                resultado = funcao(
-                    *argumentos,
-                    **palavras_chave
+                if self._fechando.is_set():
+                    return
+                configuracao = carregar_configuracao()
+                self.playwright = sync_playwright().start()
+                self.browser = self.playwright.chromium.launch(headless=False)
+                self.page = self.browser.new_page()
+                self.page.goto(
+                    configuracao["products_url"],
+                    wait_until="domcontentloaded",
                 )
-                resposta.put(("ok", resultado))
+                verificar_redirecionamento_atualizacao(self.page)
+                if not self._fechando.is_set():
+                    fazer_login(
+                        self.page,
+                        self.email,
+                        self.password,
+                    )
             except Exception as exc:
-                resposta.put(("erro", str(exc)))
+                self._erro = str(exc)
+                return
+            finally:
+                self._pronto.set()
 
-        if self.browser:
-            self.browser.close()
-        if self.playwright:
-            self.playwright.stop()
+            while True:
+                funcao, argumentos, palavras_chave, resposta = (
+                    self._solicitacoes.get()
+                )
+                if funcao is None:
+                    break
+                try:
+                    palavras_chave["page"] = self.page
+                    resultado = funcao(
+                        *argumentos,
+                        **palavras_chave
+                    )
+                    resposta.put(("ok", resultado))
+                except Exception as exc:
+                    resposta.put(("erro", str(exc)))
+        finally:
+            self._fechar_recursos()
+
+    def _fechar_recursos(self):
+        browser, self.browser = self.browser, None
+        playwright, self.playwright = self.playwright, None
+        try:
+            if browser:
+                browser.close()
+        finally:
+            if playwright:
+                playwright.stop()
 
     def executar(self, funcao, *argumentos, **palavras_chave):
+        if (
+            self._thread is None
+            or not self._thread.is_alive()
+            or self._fechando.is_set()
+        ):
+            raise RuntimeError("A sessão do Gdoor não está disponível.")
+
         resposta = Queue()
         self._solicitacoes.put(
             (funcao, argumentos, palavras_chave, resposta)
         )
-        status, valor = resposta.get()
+        while True:
+            try:
+                status, valor = resposta.get(timeout=0.1)
+                break
+            except Empty:
+                if not self._thread.is_alive():
+                    raise RuntimeError(
+                        "A sessão do Gdoor foi encerrada durante a operação."
+                    )
         if status == "erro":
             raise RuntimeError(valor)
         return valor
 
     def fechar(self):
-        self._solicitacoes.put((None, (), {}, Queue()))
+        with self._fechar_lock:
+            if self._fechando.is_set():
+                return
+            self._fechando.set()
+            if self._thread and self._thread.is_alive():
+                self._solicitacoes.put((None, (), {}, Queue()))
+
+    @property
+    def ativa(self):
+        return self._thread is not None and self._thread.is_alive()
 
 
 def abrir_consulta_produtos(page=None):
@@ -222,6 +264,7 @@ def lancar_no_sistema(
     id_nota=None,
     page=None,
     aguardar_selecao_manual=None,
+    stop_event=None,
     importar_ibscbs=False,
     email=None,
     password=None,
@@ -232,6 +275,8 @@ def lancar_no_sistema(
         raise ValueError("Informe o ID da nota.")
 
     if page is not None:
+        if stop_event and stop_event.is_set():
+            raise InterruptedError("Importação da nota interrompida.")
         page.goto(
             f"{configuracao['base_url']}/movimentos/nf-e/saidas/"
             f"{id_nota}/editar",
@@ -240,6 +285,8 @@ def lancar_no_sistema(
         verificar_redirecionamento_atualizacao(page)
 
         for produto in dados_nota["produtos"]:
+            if stop_event and stop_event.is_set():
+                raise InterruptedError("Importação da nota interrompida.")
             page.locator(
                 'button[mattooltip="Adicionar produto (Insert)"]'
             ).click()
@@ -248,6 +295,8 @@ def lancar_no_sistema(
                 produto,
                 aguardar_selecao_manual=aguardar_selecao_manual,
             )
+            if stop_event and stop_event.is_set():
+                raise InterruptedError("Importação da nota interrompida.")
             page.wait_for_timeout(1000)
 
             quantidade = page.locator(
@@ -287,6 +336,8 @@ def lancar_no_sistema(
             if importar_ibscbs:
                 preencher_ibscbs(page, produto)
 
+            if stop_event and stop_event.is_set():
+                raise InterruptedError("Importação da nota interrompida.")
             page.get_by_role(
                 "button", name="Confirmar", exact=True
             ).click()
