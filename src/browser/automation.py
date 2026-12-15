@@ -525,25 +525,70 @@ def normalizar_texto(valor):
 
 
 def texto_da_linha_corresponde(termo_normalizado, texto_normalizado):
-    if termo_normalizado in texto_normalizado:
-        return True
+    if not termo_normalizado:
+        return False
+    return (
+        texto_normalizado == termo_normalizado
+        or re.fullmatch(
+            rf"\d+\s+{re.escape(termo_normalizado)}",
+            texto_normalizado,
+        )
+        is not None
+    )
 
-    palavras_termo = termo_normalizado.split()
-    palavras_linha = texto_normalizado.split()
-    if len(palavras_termo) < 3:
+
+def formatar_contagem_correspondencias(quantidade):
+    ocorrencias = "ocorrência" if quantidade == 1 else "ocorrências"
+    texto = f"{quantidade} {ocorrencias}"
+    duplicatas = max(0, quantidade - 1)
+    if duplicatas:
+        nome_duplicatas = "duplicata" if duplicatas == 1 else "duplicatas"
+        texto += f"; {duplicatas} {nome_duplicatas}"
+    return texto
+
+
+def gdoor_oferece_cadastro_produto(
+    page,
+    termo_normalizado,
+    mensagem_sem_resultado,
+):
+    if not mensagem_sem_resultado:
         return False
 
-    correspondentes = sum(
-        1
-        for palavra in palavras_termo
-        if palavra in palavras_linha
-        or any(
-            palavra in linha_palavra
-            or linha_palavra in palavra
-            for linha_palavra in palavras_linha
-        )
+    dialogs = page.locator(
+        ".cdk-overlay-container, [role='dialog'], [role='alertdialog'], "
+        "mat-dialog-container, .mat-mdc-dialog-container"
     )
-    return correspondentes / len(palavras_termo) >= 0.8
+    for indice in range(dialogs.count()):
+        dialog = dialogs.nth(indice)
+        if not dialog.is_visible():
+            continue
+        if termo_normalizado not in normalizar_texto(dialog.inner_text()):
+            continue
+        botoes_cadastro = dialog.get_by_role(
+            "button",
+            name=re.compile(r"cadastr", re.IGNORECASE),
+        )
+        for indice_botao in range(botoes_cadastro.count()):
+            if botoes_cadastro.nth(indice_botao).is_visible():
+                return True
+    return False
+
+
+def gdoor_informa_nenhum_resultado(page, termo_normalizado):
+    cabecalhos = page.get_by_role(
+        "heading",
+        name=re.compile(r"^\s*Nada encontrado com", re.IGNORECASE),
+    )
+    for indice in range(cabecalhos.count()):
+        cabecalho = cabecalhos.nth(indice)
+        if (
+            cabecalho.is_visible()
+            and normalizar_texto(cabecalho.inner_text())
+            == f"nada encontrado com {termo_normalizado}"
+        ):
+            return True
+    return False
 
 
 def encontrar_campo_busca(page):
@@ -591,12 +636,12 @@ def encontrar_campo_busca(page):
 def consultar_produto_na_lista(
     page,
     termo,
-    timeout_segundos=8,
+    timeout_segundos=10,
     stop_event=None,
 ):
     if not termo:
         print("[CONSULTA] Termo vazio.")
-        return False
+        return 0
 
     campo_busca = encontrar_campo_busca(page)
     if campo_busca is None:
@@ -604,12 +649,12 @@ def consultar_produto_na_lista(
             "Campo de busca nao identificado automaticamente. "
             "A consulta deste produto precisa ser feita manualmente."
         )
-        return False
+        return 0
 
     termo_normalizado = normalizar_texto(termo)
     if not termo_normalizado:
         print(f"[CONSULTA] Termo invalido apos normalizacao: {termo!r}")
-        return False
+        return 0
 
     prazo = time.monotonic() + max(timeout_segundos, 0)
 
@@ -622,39 +667,45 @@ def consultar_produto_na_lista(
     def timeout_restante_ms():
         return max(1, int((prazo - time.monotonic()) * 1000))
 
+    def limpar_pesquisa():
+        campo_busca.press("Escape", timeout=1000)
+        campo_busca.fill("", timeout=1000)
+        campo_busca.dispatch_event("input", timeout=1000)
+        campo_busca.dispatch_event("change", timeout=1000)
+
     print(
         f"[CONSULTA] Iniciando termo={termo!r} "
         f"normalizado={termo_normalizado!r}"
     )
 
     if interrompida():
-        return False
+        return 0
     campo_busca.click(timeout=timeout_restante_ms())
     if interrompida():
-        return False
+        return 0
     campo_busca.press("Control+A", timeout=timeout_restante_ms())
     if interrompida():
-        return False
+        return 0
     campo_busca.fill(str(termo), timeout=timeout_restante_ms())
     if interrompida():
-        return False
+        return 0
     campo_busca.dispatch_event(
         "input",
         timeout=timeout_restante_ms(),
     )
     if interrompida():
-        return False
+        return 0
     campo_busca.dispatch_event(
         "change",
         timeout=timeout_restante_ms(),
     )
     if interrompida():
-        return False
+        return 0
 
     botao_pesquisa = None
     for nome in ("Pesquisar", "Buscar", "Filtrar"):
         if interrompida():
-            return False
+            return 0
         candidato = page.get_by_role(
             "button",
             name=nome,
@@ -675,31 +726,106 @@ def consultar_produto_na_lista(
 
     while time.monotonic() < prazo:
         if interrompida():
-            return False
+            return 0
 
-        for seletor in (
-            "mat-list-item",
-            "tbody tr",
-            "mat-row",
-            "[role='row']",
-        ):
-            if interrompida():
-                return False
-            textos = page.locator(
-                f"{seletor}:visible"
-            ).evaluate_all(
-                "(elementos) => elementos.map("
-                "(elemento) => elemento.innerText || ''"
-                ")"
-            )
+        mensagem_sem_resultado = gdoor_informa_nenhum_resultado(
+            page,
+            termo_normalizado,
+        )
+        if mensagem_sem_resultado:
+            if gdoor_oferece_cadastro_produto(
+                page,
+                termo_normalizado,
+                mensagem_sem_resultado,
+            ):
+                print(
+                    "[CONSULTA] GDOOR ofereceu o cadastro; "
+                    "produto não encontrado."
+                )
+            else:
+                print(
+                    "[CONSULTA] GDOOR exibiu 'Nada encontrado com'; "
+                    "produto não encontrado."
+                )
+            limpar_pesquisa()
+            return 0
+
+        linhas = page.locator(
+            "mat-list-item:visible, tbody tr:visible, mat-row:visible, "
+            "[role='row']:visible"
+        ).evaluate_all(
+            "(elementos) => elementos.map((elemento) => {"
+            "if (elemento.closest("
+            "'[role=\"dialog\"], .cdk-overlay-container, "
+            "mat-dialog-container, .mat-mdc-dialog-container'"
+            ")) return [];"
+            "const celulas = Array.from(elemento.querySelectorAll("
+            "'td, [role=\"gridcell\"], mat-cell'"
+            "));"
+            "return celulas.length"
+            "? celulas.map((celula) => celula.innerText || '')"
+            ": [elemento.innerText || ''];"
+            "})"
+        )
+        quantidade = sum(
+            1
+            for linha in linhas
             if any(
                 texto_da_linha_corresponde(
                     termo_normalizado,
-                    normalizar_texto(texto),
+                    normalizar_texto(celula),
                 )
-                for texto in textos
-            ):
-                return True
+                for celula in (
+                    linha if isinstance(linha, list) else [linha]
+                )
+            )
+        )
+        if not quantidade:
+            quantidade = page.locator("body").evaluate(
+                "(corpo, termo) => {"
+                "const normalizar = (valor) => String(valor || '')"
+                ".normalize('NFKD')"
+                ".replace(/[\\u0300-\\u036f]/g, '')"
+                ".toLowerCase()"
+                ".replace(/[^\\w]+/g, ' ')"
+                ".trim()"
+                ".replace(/\\s+/g, ' ');"
+                "const corresponde = (valor) => {"
+                "const texto = normalizar(valor);"
+                "const semCodigo = texto.replace(/^\\d+\\s+/, '');"
+                "return texto === termo || "
+                "(semCodigo !== texto && semCodigo === termo);"
+                "};"
+                "const correspondencias = Array.from("
+                "corpo.querySelectorAll('*')"
+                ").filter((elemento) => {"
+                "if (elemento.closest("
+                "'[role=\"dialog\"], .cdk-overlay-container, "
+                "mat-dialog-container, .mat-mdc-dialog-container'"
+                ")) return false;"
+                "const estilo = window.getComputedStyle(elemento);"
+                "const retangulo = elemento.getBoundingClientRect();"
+                "return estilo.display !== 'none' && "
+                "estilo.visibility !== 'hidden' && "
+                "retangulo.width > 0 && retangulo.height > 0 && "
+                "!(elemento.closest('h3') && "
+                "normalizar(elemento.closest('h3').innerText)"
+                ".startsWith('nada encontrado com')) && "
+                "corresponde(elemento.innerText);"
+                "});"
+                "return correspondencias.filter((elemento) => "
+                "!Array.from(elemento.children).some((filho) => "
+                "corresponde(filho.innerText))).length;"
+                "}",
+                termo_normalizado,
+            )
+        if quantidade:
+            print(
+                "[CONSULTA] "
+                f"{formatar_contagem_correspondencias(quantidade)} "
+                f"para {termo!r}."
+            )
+            return quantidade
 
         tempo_espera_ms = min(
             100,
@@ -708,26 +834,23 @@ def consultar_produto_na_lista(
         page.wait_for_timeout(tempo_espera_ms)
 
     print(f"[CONSULTA] Nenhuma linha correspondente para {termo!r}.")
-    return False
+    limpar_pesquisa()
+    return 0
 
 
 def produto_ja_cadastrado(page, produto):
-    for termo, timeout_segundos in (
-        (produto["nome"], 8),
-        (produto["codigo"], 2),
-    ):
-        if encontrar_campo_busca(page) is None:
-            raise RuntimeError(
-                "Não foi possível consultar os produtos cadastrados. "
-                "Nenhum produto foi enviado para cadastro."
-            )
-        if consultar_produto_na_lista(
+    if encontrar_campo_busca(page) is None:
+        raise RuntimeError(
+            "Não foi possível consultar os produtos cadastrados. "
+            "Nenhum produto foi enviado para cadastro."
+        )
+    return bool(
+        consultar_produto_na_lista(
             page,
-            termo,
-            timeout_segundos=timeout_segundos,
-        ):
-            return True
-    return False
+            produto["nome"],
+            timeout_segundos=10,
+        )
+    )
 
 
 def consultar_produtos_no_sistema(
@@ -759,25 +882,20 @@ def consultar_produtos_no_sistema(
             if stop_event and stop_event.is_set():
                 break
 
-            encontrado = consultar_produto_na_lista(
+            quantidade_correspondencias = consultar_produto_na_lista(
                 pagina,
                 produto["nome"],
                 stop_event=stop_event,
             )
             if stop_event and stop_event.is_set():
                 break
+            encontrado = quantidade_correspondencias > 0
             criterio = f"Nome: {produto['nome']}"
-
-            if not encontrado:
-                encontrado = consultar_produto_na_lista(
-                    pagina,
-                    produto["codigo"],
-                    timeout_segundos=2,
-                    stop_event=stop_event,
+            if encontrado:
+                detalhe_contagem = formatar_contagem_correspondencias(
+                    quantidade_correspondencias
                 )
-                if stop_event and stop_event.is_set():
-                    break
-                criterio = f"Código: {produto['codigo']}"
+                criterio += f" ({detalhe_contagem})"
 
             if not encontrado:
                 faltantes += 1
@@ -787,6 +905,8 @@ def consultar_produtos_no_sistema(
                 "codigo": produto["codigo"],
                 "nome": produto["nome"],
                 "existe": encontrado,
+                "quantidade_correspondencias": quantidade_correspondencias,
+                "duplicados": max(0, quantidade_correspondencias - 1),
                 "texto": (
                     f"[{caminho.name}] "
                     f"{'EXISTE' if encontrado else 'NÃO EXISTE'} - "
@@ -1143,7 +1263,7 @@ def importar_produtos_no_sistema(
                 )
             produtos_enviados.append(produto)
         return produtos_enviados
-
+#Pega a credencial para acessar o GDOOR
     exigir_credenciais(email, password)
     with sync_playwright() as playwright:
         browser, page = abrir_navegador_maximizado(playwright)
@@ -1162,7 +1282,7 @@ def importar_produtos_no_sistema(
                 f"\nProduto {indice}/{len(produtos)}:\n"
                 f"  Codigo: {produto['codigo']}\n"
                 f"  Nome: {produto['nome']}\n"
-                f"  GTIN: {produto['ean'] or '-'}\n"
+                #f"  GTIN: {produto['ean'] or '-'}\n"
                 f"  NCM: {produto['ncm'] or '-'}\n"
                 f"  Unidade: {produto['unidade'] or '-'}\n"
                 f"  Valor unitario: {produto['valor_unitario'] or '-'}\n"
@@ -1173,26 +1293,23 @@ def importar_produtos_no_sistema(
                 f"  infAdProd: {produto['inf_adicional_produto'] or '-'}"
             )
 
-            encontrado = consultar_produto_na_lista(
-                page, produto["codigo"]
+            quantidade_correspondencias = consultar_produto_na_lista(
+                page,
+                produto["nome"],
             )
-            if encontrado:
+            if quantidade_correspondencias:
+                detalhe_contagem = formatar_contagem_correspondencias(
+                    quantidade_correspondencias
+                )
                 print(
-                    f"Produto encontrado pelo codigo: {produto['codigo']}"
+                    f"Produto encontrado pelo nome: {produto['nome']} "
+                    f"({detalhe_contagem})"
                 )
             else:
-                encontrado = consultar_produto_na_lista(
-                    page, produto["nome"]
+                print(
+                    "Produto nao encontrado pelo nome. "
+                    "Confira/cadastre manualmente."
                 )
-                if encontrado:
-                    print(
-                        f"Produto encontrado pelo nome: {produto['nome']}"
-                    )
-                else:
-                    print(
-                        "Produto nao encontrado pelo codigo nem pelo nome. "
-                        "Confira/cadastre manualmente."
-                    )
 
             input(
                 "Pressione Enter para consultar o próximo produto..."
