@@ -25,7 +25,7 @@ class ProductQueryProgressTests(unittest.TestCase):
             ),
             patch(
                 "src.browser.automation.consultar_produto_na_lista",
-                side_effect=[True, False, False],
+                side_effect=[3, 0],
             ) as consulta,
         ):
             resultados = consultar_produtos_no_sistema(
@@ -45,16 +45,22 @@ class ProductQueryProgressTests(unittest.TestCase):
             [True, False],
         )
         self.assertEqual(
+            [
+                resultado["quantidade_correspondencias"]
+                for resultado in resultados
+            ],
+            [3, 0],
+        )
+        self.assertEqual(
+            [resultado["duplicados"] for resultado in resultados],
+            [2, 0],
+        )
+        self.assertIn("3 ocorrências; 2 duplicatas", resultados[0]["texto"])
+        self.assertEqual(
             consulta.call_args_list,
             [
                 call(page, "Produto existente", stop_event=None),
                 call(page, "Produto ausente", stop_event=None),
-                call(
-                    page,
-                    "200",
-                    timeout_segundos=2,
-                    stop_event=None,
-                ),
             ],
         )
 

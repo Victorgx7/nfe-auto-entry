@@ -1,4 +1,4 @@
-# NFe Auto Entry
+# NotaÁgil
 
 Aplicativo desktop em Python para consultar produtos, cadastrar itens e auxiliar na importação de notas fiscais eletrônicas (NF-e) no GDOOR Web. A leitura dos arquivos XML é feita localmente; o preenchimento do sistema web é automatizado com Playwright.
 
@@ -57,7 +57,7 @@ Com o ambiente configurado, inicie o aplicativo:
 .\.venv\Scripts\python.exe .\main.py
 ```
 
-Na aplicação, você pode:
+No NotaÁgil, você pode:
 
 - **Consultar produtos:** selecionar XMLs e verificar quais produtos foram encontrados no GDOOR.
 - **Cadastrar produtos:** selecionar um XML; o aplicativo procura cada item pela descrição e, se necessário, pelo código. Se não conseguir consultar os produtos existentes, interrompe o cadastro para evitar duplicidades.
@@ -71,7 +71,7 @@ A pasta `notasXMLs/`, arquivos `.env` e outros dados locais não devem ser envia
 
 ## Gerar o executável (Windows)
 
-O projeto inclui `NFeAutoEntry.spec`, configuração do PyInstaller que empacota a aplicação, as dependências e o Chromium em um único executável. Com o ambiente virtual criado e as dependências do projeto instaladas, execute na raiz do repositório:
+O projeto inclui `NFeAutoEntry.spec`, configuração do PyInstaller que empacota o NotaÁgil, as dependências e o Chromium em um único executável. Com o ambiente virtual criado e as dependências do projeto instaladas, execute na raiz do repositório:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller
@@ -79,9 +79,9 @@ O projeto inclui `NFeAutoEntry.spec`, configuração do PyInstaller que empacota
 .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean .\NFeAutoEntry.spec
 ```
 
-O resultado será `dist\NFeAutoEntry.exe`. Como o Chromium está incluído, o arquivo pode ser grande. Quem receber o executável não precisa instalar Python nem baixar o navegador separadamente; o login continua sendo feito pela interface do aplicativo.
+O resultado será `dist\NotaÁgil.exe`. Como o Chromium está incluído, o arquivo pode ser grande. Quem receber o executável não precisa instalar Python nem baixar o navegador separadamente; o login continua sendo feito pela interface do aplicativo.
 
-Antes de distribuir, teste o executável e confirme que ele não contém XMLs, credenciais ou outros dados locais. Não adicione o binário gerado ao código-fonte; para distribuir uma versão, anexe `dist\NFeAutoEntry.exe` a uma GitHub Release.
+Antes de distribuir, teste o executável e confirme que ele não contém XMLs, credenciais ou outros dados locais. Não adicione o binário gerado ao código-fonte; para distribuir uma versão, anexe `dist\NotaÁgil.exe` a uma GitHub Release.
 
 ## Testes
 
@@ -103,6 +103,10 @@ Execute os testes automatizados com:
 | `NFeAutoEntry.spec` | Configuração do PyInstaller. |
 | `notasXMLs/` | Cópias locais de XMLs usados na consulta. |
 | `dist/` e `build/` | Artefatos gerados ao empacotar o aplicativo. |
+
+## Documentação do código
+
+A explicação completa dos módulos, classes, funções, fluxos, threads e estrutura dos dados está em [`docs/CODIGO.md`](docs/CODIGO.md).
 
 ## Tecnologias
 

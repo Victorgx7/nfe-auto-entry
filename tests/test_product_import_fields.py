@@ -66,7 +66,7 @@ class ProductImportFieldTests(unittest.TestCase):
         )
         self.assertIsNone(decimalizar_valor_campo(""))
 
-    def test_checks_description_then_code_for_existing_product(self):
+    def test_checks_only_description_for_existing_product(self):
         produto = {"codigo": "100", "nome": "Produto teste"}
         campo_busca = Mock()
         page = object()
@@ -78,24 +78,19 @@ class ProductImportFieldTests(unittest.TestCase):
             ),
             patch(
                 "src.browser.automation.consultar_produto_na_lista",
-                side_effect=[False, True],
+                return_value=False,
             ) as consultar,
         ):
             encontrado = produto_ja_cadastrado(page, produto)
 
-        self.assertTrue(encontrado)
+        self.assertFalse(encontrado)
         self.assertEqual(
             consultar.call_args_list,
             [
                 call(
                     page,
                     "Produto teste",
-                    timeout_segundos=8,
-                ),
-                call(
-                    page,
-                    "100",
-                    timeout_segundos=2,
+                    timeout_segundos=10,
                 ),
             ],
         )

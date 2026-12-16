@@ -280,6 +280,7 @@ def lancar_no_sistema(
     page=None,
     aguardar_selecao_manual=None,
     stop_event=None,
+
     importar_ibscbs=False,
     email=None,
     password=None,
@@ -907,6 +908,7 @@ def consultar_produtos_no_sistema(
                 "existe": encontrado,
                 "quantidade_correspondencias": quantidade_correspondencias,
                 "duplicados": max(0, quantidade_correspondencias - 1),
+                "produto": produto,
                 "texto": (
                     f"[{caminho.name}] "
                     f"{'EXISTE' if encontrado else 'NÃO EXISTE'} - "
@@ -940,7 +942,6 @@ def consultar_produtos_no_sistema(
                 browser.close()
 
     return resultados
-
 
 def unidade_padrao_corresponde_opcao(texto_opcao):
     partes = re.split(r"[-–]", texto_opcao, maxsplit=1)
